@@ -134,6 +134,11 @@ updates:
           - version-update:semver-patch
           - version-update:semver-minor
           - version-update:semver-major
+      # Naver OAuth SDK 6.0.0 removes Client Secret and requires PKCE/OIDC migration (#48).
+      # update-types limits this to version updates; security updates still open.
+      - dependency-name: com.navercorp.nid:oauth
+        update-types:
+          - version-update:semver-major
     groups:
       gradle-minor-patch:
         patterns:
