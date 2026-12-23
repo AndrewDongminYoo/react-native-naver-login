@@ -2,20 +2,25 @@ const { describe, expect, it } = require('@jest/globals');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 
-const iosSource = readFileSync(
+const bridgeSource = readFileSync(
+  path.join(__dirname, '../../ios/NaverLoginBridge.swift'),
+  'utf8'
+);
+const moduleSource = readFileSync(
   path.join(__dirname, '../../ios/NaverLogin.mm'),
   'utf8'
 );
 
 describe('iOS native promise contract', () => {
-  it('keeps in-progress login and refreshToken calls as resolved failures', () => {
-    expect(iosSource).not.toContain('reject(@"LOGIN_IN_PROGRESS"');
-    expect(iosSource).not.toContain('reject(@"REFRESH_IN_PROGRESS"');
-    expect(iosSource).toContain(
-      '@"message": @"A login request is already in progress."'
+  it('keeps login failures as resolved results', () => {
+    const login = moduleSource.slice(
+      moduleSource.indexOf('- (void)login:'),
+      moduleSource.indexOf('- (void)logout:')
     );
-    expect(iosSource).toContain(
-      '@"message": @"A refreshToken request is already in progress."'
+    expect(login).toContain('resolve(result);');
+    expect(login).not.toContain('reject(@');
+    expect(bridgeSource).toContain(
+      'Self.failure(message: "A login request is already in progress.")'
     );
   });
 });

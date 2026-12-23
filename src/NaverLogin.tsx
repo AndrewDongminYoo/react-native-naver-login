@@ -1,6 +1,7 @@
 import type {
   GetProfileResponse,
   NaverLoginInitParams,
+  NaverLoginOptions,
   NaverLoginResponse,
 } from './NativeNaverLogin';
 
@@ -14,11 +15,7 @@ const NaverLogin = {
     throw NOT_SUPPORTED;
   },
 
-  login(): Promise<NaverLoginResponse> {
-    return Promise.reject(NOT_SUPPORTED);
-  },
-
-  refreshToken(): Promise<NaverLoginResponse> {
+  login(_options?: NaverLoginOptions): Promise<NaverLoginResponse> {
     return Promise.reject(NOT_SUPPORTED);
   },
 

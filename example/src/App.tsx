@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,8 +14,6 @@ import NaverLogin, {
 } from 'react-native-naver-login-turbo';
 
 const CLIENT_ID = 'YOUR_CLIENT_ID';
-const CLIENT_SECRET = 'YOUR_CLIENT_SECRET';
-const URL_SCHEME = 'naverloginexample';
 
 type AppState =
   | { kind: 'idle' }
@@ -29,20 +27,35 @@ export default function App() {
     null
   );
 
+  // A retry can replace the pending login or be refused while that login is still
+  // active, so a failure counts only when no other request of the session is pending.
+  // Cancelling starts a new session and discards every earlier result.
+  const loginSession = useRef({ pending: 0 });
+
   useEffect(() => {
     NaverLogin.initialize({
       consumerKey: CLIENT_ID,
-      consumerSecret: CLIENT_SECRET,
       appName: 'NaverLoginExample',
-      serviceUrlSchemeIOS: URL_SCHEME,
     });
   }, []);
 
   const handleLogin = async () => {
+    const session = loginSession.current;
+    session.pending += 1;
     setState({ kind: 'loading' });
-    const result = await NaverLogin.login();
+    const result = await NaverLogin.login({
+      scopes: ['openid', 'profile'],
+    });
+
+    session.pending -= 1;
+    if (session !== loginSession.current) {
+      // The SDK stores the token even though the user cancelled here.
+      if (result.isSuccess) await NaverLogin.logout().catch(() => {});
+      return;
+    }
 
     if (!result.isSuccess || !result.successResponse) {
+      if (session.pending > 0) return;
       const msg = result.failureResponse?.isCancel
         ? '로그인이 취소되었습니다.'
         : (result.failureResponse?.message ?? '알 수 없는 오류');
@@ -62,17 +75,9 @@ export default function App() {
     }
   };
 
-  const handleRefreshToken = async () => {
-    const result = await NaverLogin.refreshToken();
-    if (result.isSuccess && result.successResponse) {
-      setState({ kind: 'loggedIn', token: result.successResponse });
-      Alert.alert('토큰 갱신 성공', '새 access token을 발급받았습니다.');
-    } else {
-      Alert.alert(
-        '토큰 갱신 실패',
-        result.failureResponse?.message ?? '다시 로그인해 주세요.'
-      );
-    }
+  const handleCancelLogin = () => {
+    loginSession.current = { pending: 0 };
+    setState({ kind: 'idle' });
   };
 
   const handleLogout = async () => {
@@ -106,7 +111,22 @@ export default function App() {
       )}
 
       {state.kind === 'loading' && (
-        <ActivityIndicator size="large" color="#03C75A" />
+        <>
+          <ActivityIndicator
+            size="large"
+            color="#03C75A"
+            style={styles.spinner}
+          />
+          <TouchableOpacity style={styles.button} onPress={handleLogin}>
+            <Text style={styles.buttonText}>다시 시도</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.button, styles.logoutButton]}
+            onPress={handleCancelLogin}
+          >
+            <Text style={styles.buttonText}>로그인 취소</Text>
+          </TouchableOpacity>
+        </>
       )}
 
       {state.kind === 'error' && (
@@ -131,6 +151,10 @@ export default function App() {
             <Text style={styles.value}>
               {state.token.expiresAtUnixSecondString}
             </Text>
+            <Text style={styles.label}>ID Token</Text>
+            <Text style={styles.value} numberOfLines={2}>
+              {state.token.idToken ?? '-'}
+            </Text>
           </View>
 
           {profile && (
@@ -143,10 +167,6 @@ export default function App() {
               <Text style={styles.value}>{profile.nickname ?? '-'}</Text>
             </View>
           )}
-
-          <TouchableOpacity style={styles.button} onPress={handleRefreshToken}>
-            <Text style={styles.buttonText}>토큰 갱신</Text>
-          </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.button, styles.logoutButton]}
@@ -173,6 +193,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
     backgroundColor: '#f5f5f5',
+  },
+  spinner: {
+    marginBottom: 32,
   },
   title: {
     fontSize: 24,

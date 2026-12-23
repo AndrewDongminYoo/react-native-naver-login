@@ -7,7 +7,6 @@ jest.mock('../NativeNaverLogin', () => ({
   default: {
     initialize: jest.fn(),
     login: jest.fn(),
-    refreshToken: jest.fn(),
     logout: jest.fn(),
     deleteToken: jest.fn(),
     getProfile: jest.fn(),
@@ -20,7 +19,6 @@ import NativeNaverLogin from '../NativeNaverLogin';
 const native = NativeNaverLogin as {
   initialize: ReturnType<typeof jest.fn>;
   login: ReturnType<typeof jest.fn>;
-  refreshToken: ReturnType<typeof jest.fn>;
   logout: ReturnType<typeof jest.fn>;
   deleteToken: ReturnType<typeof jest.fn>;
   getProfile: ReturnType<typeof jest.fn>;
@@ -34,7 +32,6 @@ describe('NaverLogin', () => {
   it('initialize passes params to native module', () => {
     const params = {
       consumerKey: 'key',
-      consumerSecret: 'secret',
       appName: 'TestApp',
     };
     NaverLogin.initialize(params);
@@ -46,7 +43,6 @@ describe('NaverLogin', () => {
       isSuccess: true,
       successResponse: {
         accessToken: 'access',
-        refreshToken: 'refresh',
         expiresAtUnixSecondString: '9999999999',
         tokenType: 'Bearer',
       },
@@ -55,7 +51,22 @@ describe('NaverLogin', () => {
 
     const result = await NaverLogin.login();
     expect(native.login).toHaveBeenCalledTimes(1);
+    expect(native.login).toHaveBeenCalledWith(['profile'], null);
     expect(result).toEqual(successResponse);
+  });
+
+  it('login forwards scopes and nonce to the native module', async () => {
+    native.login.mockResolvedValue({ isSuccess: true });
+
+    await NaverLogin.login({ nonce: 'n-1', scopes: ['openid', 'profile'] });
+    expect(native.login).toHaveBeenCalledWith(['openid', 'profile'], 'n-1');
+  });
+
+  it('login falls back to the profile scope when scopes is empty', async () => {
+    native.login.mockResolvedValue({ isSuccess: true });
+
+    await NaverLogin.login({ scopes: [] });
+    expect(native.login).toHaveBeenCalledWith(['profile'], null);
   });
 
   it('login resolves with isSuccess false on user cancellation', async () => {
@@ -86,39 +97,6 @@ describe('NaverLogin', () => {
     expect(result.failureResponse?.lastErrorCodeFromNaverSDK).toBe(
       'NETWORK_ERROR'
     );
-  });
-
-  it('refreshToken calls native refreshToken and resolves with new tokens', async () => {
-    const refreshed = {
-      isSuccess: true,
-      successResponse: {
-        accessToken: 'new-access',
-        refreshToken: 'refresh',
-        expiresAtUnixSecondString: '9999999999',
-        tokenType: 'Bearer',
-      },
-    };
-    native.refreshToken.mockResolvedValue(refreshed);
-
-    const result = await NaverLogin.refreshToken();
-    expect(native.refreshToken).toHaveBeenCalledTimes(1);
-    expect(result).toEqual(refreshed);
-  });
-
-  it('refreshToken resolves with isSuccess false when the refresh token is invalid', async () => {
-    native.refreshToken.mockResolvedValue({
-      isSuccess: false,
-      failureResponse: {
-        message: 'invalid refresh token',
-        isCancel: false,
-        lastErrorCodeFromNaverSDK: 'INVALID_REFRESH_TOKEN',
-        lastErrorDescriptionFromNaverSDK: 'Refresh token expired',
-      },
-    });
-
-    const result = await NaverLogin.refreshToken();
-    expect(result.isSuccess).toBe(false);
-    expect(result.failureResponse?.isCancel).toBe(false);
   });
 
   it('logout calls native logout', async () => {

@@ -2,204 +2,306 @@ package com.naverlogin
 
 import android.os.Handler
 import android.os.Looper
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableNativeMap
-import com.navercorp.nid.NaverIdLoginSDK
-import com.navercorp.nid.oauth.NidOAuthLogin
-import com.navercorp.nid.oauth.OAuthLoginCallback
+import com.facebook.react.common.LifecycleState
+import com.navercorp.nid.NidOAuth
+import com.navercorp.nid.core.data.datastore.NidOAuthInitializingCallback
+import com.navercorp.nid.oauth.domain.vo.LoginResult
+import com.navercorp.nid.oauth.domain.vo.NidOAuthLoginState
+import com.navercorp.nid.oauth.domain.vo.NidScope
+import com.navercorp.nid.oauth.util.NidLoginCallback
+import com.navercorp.nid.oauth.util.NidOAuthCallback
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.atomic.AtomicBoolean
 
 class NaverLoginModule(
   reactContext: ReactApplicationContext,
-) : NativeNaverLoginSpec(reactContext) {
+) : NativeNaverLoginSpec(reactContext),
+  LifecycleEventListener {
   companion object {
     const val NAME = NativeNaverLoginSpec.NAME
+
+    // A dismissed login and a declined consent screen are both cancellations, as on iOS.
+    // The SDK reports activity_is_single_task when the user leaves the Naver app and
+    // reopens this app from the launcher.
+    private val CANCEL_CODES = setOf("access_denied", "activity_is_single_task", "user_cancel")
+    private const val NOT_READY_MESSAGE =
+      "Naver SDK is not ready. Call NaverLogin.initialize() with a consumerKey and an appName first."
+    private const val POLL_INTERVAL_MS = 50L
+    private const val READY_TIMEOUT_MS = 5_000L
+    private const val TOKEN_TIMEOUT_MS = 1_000L
+
+    // The SDK's own default. It treats a token without a stored expiry as expired.
+    private const val UNKNOWN_EXPIRY = "0"
   }
 
   private val mainHandler = Handler(Looper.getMainLooper())
-  private val loginInProgress = AtomicBoolean(false)
+
+  // Confined to the main thread.
+  private var pendingLogin: PendingLogin? = null
+
+  @Volatile private var initError: String? = null
+
+  @Volatile private var isInvalidated = false
+
+  private class PendingLogin(
+    val promise: Promise,
+  ) {
+    var hasLeftApp = false
+    var isAnswered = false
+    var isSettled = false
+  }
+
+  init {
+    reactContext.addLifecycleEventListener(this)
+  }
+
+  override fun invalidate() {
+    isInvalidated = true
+    mainHandler.removeCallbacksAndMessages(null)
+    reactApplicationContext.removeLifecycleEventListener(this)
+    super.invalidate()
+  }
+
+  override fun onHostResume() = Unit
+
+  override fun onHostPause() {
+    pendingLogin?.hasLeftApp = true
+  }
+
+  override fun onHostDestroy() = Unit
 
   // -------------------------------------------------------------------------
   // initialize
   // -------------------------------------------------------------------------
 
   override fun initialize(params: ReadableMap) {
-    val clientId = params.getString("consumerKey") ?: ""
-    val clientSecret = params.getString("consumerSecret") ?: ""
-    val clientName = params.getString("appName") ?: ""
-    NaverIdLoginSDK.initialize(reactApplicationContext, clientId, clientSecret, clientName)
+    initError = null
+    NidOAuth.initialize(
+      context = reactApplicationContext,
+      clientId = params.getString("consumerKey") ?: "",
+      clientName = params.getString("appName") ?: "",
+      callback =
+        object : NidOAuthInitializingCallback {
+          override fun onSuccess() = Unit
+
+          override fun onFailure(e: Exception) {
+            initError = e.message ?: "Naver SDK initialization failed."
+          }
+        },
+    )
+  }
+
+  // The SDK's data store is read asynchronously, so its state lags behind both
+  // initialize() and every return to the foreground.
+  private fun whenReady(
+    onReady: () -> Unit,
+    onUnavailable: (String) -> Unit,
+  ) {
+    pollOnMain(
+      timeoutMs = READY_TIMEOUT_MS,
+      condition = { initError != null || isSdkReady() },
+    ) {
+      val error = initError
+      when {
+        error != null -> onUnavailable(error)
+        isSdkReady() -> onReady()
+        else -> onUnavailable(NOT_READY_MESSAGE)
+      }
+    }
+  }
+
+  private fun isSdkReady(): Boolean =
+    when (NidOAuth.getState()) {
+      NidOAuthLoginState.NEED_LOGIN, NidOAuthLoginState.OK -> true
+      else -> false
+    }
+
+  private fun pollOnMain(
+    timeoutMs: Long,
+    condition: () -> Boolean,
+    isTimeCounted: () -> Boolean = { true },
+    onDone: () -> Unit,
+  ) {
+    var remainingMs = timeoutMs
+    mainHandler.post(
+      object : Runnable {
+        override fun run() {
+          if (isInvalidated) return
+          if (condition() || remainingMs <= 0) {
+            onDone()
+          } else {
+            if (isTimeCounted()) remainingMs -= POLL_INTERVAL_MS
+            mainHandler.postDelayed(this, POLL_INTERVAL_MS)
+          }
+        }
+      },
+    )
   }
 
   // -------------------------------------------------------------------------
   // login
   // -------------------------------------------------------------------------
 
-  override fun login(promise: Promise) {
-    if (!loginInProgress.compareAndSet(false, true)) {
-      val failureResponse =
-        WritableNativeMap().apply {
-          putString("message", "A login request is already in progress.")
-          putBoolean("isCancel", false)
-          putString("lastErrorCodeFromNaverSDK", "")
-          putString("lastErrorDescriptionFromNaverSDK", "")
+  override fun login(
+    scopes: ReadableArray,
+    nonce: String?,
+    promise: Promise,
+  ) {
+    val nidScopes = toNidScopes(scopes)
+    mainHandler.post {
+      val previous = pendingLogin
+      if (previous != null) {
+        if (!isAbandoned(previous)) {
+          promise.resolve(buildFailure("A login request is already in progress."))
+          return@post
         }
-      promise.resolve(
-        WritableNativeMap().apply {
-          putBoolean("isSuccess", false)
-          putMap("failureResponse", failureResponse)
-        },
-      )
-      return
-    }
+        finish(previous, buildFailure("The login was replaced by a newer request.", isCancel = true))
+      }
 
-    val activity =
-      reactApplicationContext.getCurrentActivity() ?: run {
-        loginInProgress.set(false)
-        val failureResponse =
-          WritableNativeMap().apply {
-            putString("message", "NaverLogin.login() called with no current Activity.")
-            putBoolean("isCancel", false)
-            putString("lastErrorCodeFromNaverSDK", "")
-            putString("lastErrorDescriptionFromNaverSDK", "")
-          }
-        promise.resolve(
-          WritableNativeMap().apply {
-            putBoolean("isSuccess", false)
-            putMap("failureResponse", failureResponse)
-          },
+      val login = PendingLogin(promise)
+      pendingLogin = login
+      startLogin(login, nidScopes, nonce)
+    }
+  }
+
+  // The SDK does not report every way to leave its screens. When this app is in front
+  // again and no answer came, only a new request can release the old one.
+  private fun isAbandoned(login: PendingLogin): Boolean = login.hasLeftApp && !login.isAnswered && isHostResumed()
+
+  private fun isHostResumed(): Boolean = reactApplicationContext.lifecycleState == LifecycleState.RESUMED
+
+  private fun finish(
+    login: PendingLogin,
+    result: WritableNativeMap,
+  ) {
+    if (login.isSettled) return
+    login.isSettled = true
+    if (pendingLogin === login) pendingLogin = null
+    login.promise.resolve(result)
+  }
+
+  private fun startLogin(
+    login: PendingLogin,
+    scopes: Set<NidScope>,
+    nonce: String?,
+  ) {
+    var isStarted = false
+    pollOnMain(
+      timeoutMs = READY_TIMEOUT_MS,
+      condition = {
+        isStarted = !login.isSettled && initError == null && isSdkReady() && requestLogin(login, scopes, nonce)
+        isStarted || login.isSettled || initError != null
+      },
+    ) {
+      if (!isStarted) finish(login, buildFailure(initError ?: NOT_READY_MESSAGE))
+    }
+  }
+
+  /** Returns false when the SDK dropped the request, which it does without calling back. */
+  private fun requestLogin(
+    login: PendingLogin,
+    scopes: Set<NidScope>,
+    nonce: String?,
+  ): Boolean {
+    val activity = reactApplicationContext.getCurrentActivity()
+    if (activity == null) {
+      finish(login, buildFailure("NaverLogin.login() called with no current Activity."))
+      return true
+    }
+    val callback = loginCallback(login)
+    return try {
+      NidOAuth.requestLogin(activity, callback, scopes, nonce)
+      NidOAuth.oauthLoginCallback === callback
+    } catch (e: Exception) {
+      finish(login, buildFailure(e.message ?: "Failed to start the Naver login."))
+      true
+    }
+  }
+
+  private fun loginCallback(login: PendingLogin): NidLoginCallback {
+    val previousToken = NidOAuth.getAccessToken()
+    val previousExpiresAt = NidOAuth.getExpiresAt()
+    return object : NidLoginCallback {
+      override fun onSuccess(result: LoginResult) {
+        login.isAnswered = true
+        // The callback can run before the SDK's cached snapshot holds the new expiry,
+        // and the snapshot does not change while the app is in the background.
+        // If Naver returns the same token again, the expiry can stay the same.
+        val isStored = {
+          NidOAuth.getAccessToken() == result.accessToken &&
+            (previousToken == result.accessToken || NidOAuth.getExpiresAt() != previousExpiresAt)
+        }
+        pollOnMain(TOKEN_TIMEOUT_MS, isStored, ::isHostResumed) {
+          finish(login, buildSuccess(result, if (isStored()) NidOAuth.getExpiresAt().toString() else UNKNOWN_EXPIRY))
+        }
+      }
+
+      override fun onFailure(
+        errorCode: String,
+        errorDesc: String,
+      ) {
+        finish(
+          login,
+          buildFailure(
+            message = errorDesc.ifEmpty { errorCode },
+            isCancel = errorCode in CANCEL_CODES,
+            errorCode = errorCode,
+            errorDescription = errorDesc,
+          ),
         )
-        return
       }
-
-    val callback =
-      object : OAuthLoginCallback {
-        override fun onSuccess() {
-          loginInProgress.set(false)
-          val successResponse =
-            WritableNativeMap().apply {
-              putString("accessToken", NaverIdLoginSDK.getAccessToken() ?: "")
-              putString("refreshToken", NaverIdLoginSDK.getRefreshToken() ?: "")
-              putString("expiresAtUnixSecondString", NaverIdLoginSDK.getExpiresAt().toString())
-              putString("tokenType", NaverIdLoginSDK.getTokenType() ?: "Bearer")
-            }
-          val result =
-            WritableNativeMap().apply {
-              putBoolean("isSuccess", true)
-              putMap("successResponse", successResponse)
-            }
-          promise.resolve(result)
-        }
-
-        override fun onFailure(
-          httpStatus: Int,
-          message: String,
-        ) {
-          loginInProgress.set(false)
-          val failureResponse =
-            WritableNativeMap().apply {
-              putString("message", message)
-              putBoolean("isCancel", false)
-              putString("lastErrorCodeFromNaverSDK", NaverIdLoginSDK.getLastErrorCode().code)
-              putString("lastErrorDescriptionFromNaverSDK", NaverIdLoginSDK.getLastErrorDescription() ?: "")
-            }
-          val result =
-            WritableNativeMap().apply {
-              putBoolean("isSuccess", false)
-              putMap("failureResponse", failureResponse)
-            }
-          promise.resolve(result)
-        }
-
-        override fun onError(
-          errorCode: Int,
-          message: String,
-        ) {
-          loginInProgress.set(false)
-          // errorCode -1 is user cancellation in the Naver SDK.
-          val isCancel = errorCode == -1
-          val failureResponse =
-            WritableNativeMap().apply {
-              putString("message", message)
-              putBoolean("isCancel", isCancel)
-              putString("lastErrorCodeFromNaverSDK", NaverIdLoginSDK.getLastErrorCode().code)
-              putString("lastErrorDescriptionFromNaverSDK", NaverIdLoginSDK.getLastErrorDescription() ?: "")
-            }
-          val result =
-            WritableNativeMap().apply {
-              putBoolean("isSuccess", false)
-              putMap("failureResponse", failureResponse)
-            }
-          promise.resolve(result)
-        }
-      }
-
-    mainHandler.post {
-      NaverIdLoginSDK.authenticate(activity, callback)
     }
   }
 
-  // -------------------------------------------------------------------------
-  // refreshToken — reissue the access token using the stored refresh token
-  // -------------------------------------------------------------------------
-
-  override fun refreshToken(promise: Promise) {
-    val callback =
-      object : OAuthLoginCallback {
-        override fun onSuccess() {
-          val successResponse =
-            WritableNativeMap().apply {
-              putString("accessToken", NaverIdLoginSDK.getAccessToken() ?: "")
-              putString("refreshToken", NaverIdLoginSDK.getRefreshToken() ?: "")
-              putString("expiresAtUnixSecondString", NaverIdLoginSDK.getExpiresAt().toString())
-              putString("tokenType", NaverIdLoginSDK.getTokenType() ?: "Bearer")
-            }
-          promise.resolve(
-            WritableNativeMap().apply {
-              putBoolean("isSuccess", true)
-              putMap("successResponse", successResponse)
-            },
-          )
+  private fun toNidScopes(scopes: ReadableArray): Set<NidScope> =
+    (0 until scopes.size())
+      .mapNotNull { scopes.getString(it) }
+      .map {
+        when (it) {
+          "openid" -> NidScope.OpenID
+          "profile" -> NidScope.Profile
+          else -> NidScope.Custom(it)
         }
+      }.toSet()
 
-        // refreshToken() mirrors login(): failures resolve as { isSuccess: false },
-        // they do not reject. An expired refresh token is a re-login signal, not an error.
-        override fun onFailure(
-          httpStatus: Int,
-          message: String,
-        ) {
-          promise.resolve(buildRefreshFailure(message, isCancel = false))
-        }
-
-        override fun onError(
-          errorCode: Int,
-          message: String,
-        ) {
-          promise.resolve(buildRefreshFailure(message, isCancel = errorCode == -1))
-        }
+  private fun buildSuccess(
+    result: LoginResult,
+    expiresAt: String,
+  ): WritableNativeMap {
+    val successResponse =
+      WritableNativeMap().apply {
+        putString("accessToken", result.accessToken)
+        putString("expiresAtUnixSecondString", expiresAt)
+        putString("tokenType", NidOAuth.getTokenType() ?: "Bearer")
+        result.idToken?.let { putString("idToken", it.rawValue) }
       }
-
-    mainHandler.post {
-      NidOAuthLogin().callRefreshAccessTokenApi(callback)
+    return WritableNativeMap().apply {
+      putBoolean("isSuccess", true)
+      putMap("successResponse", successResponse)
     }
   }
 
-  private fun buildRefreshFailure(
+  private fun buildFailure(
     message: String,
-    isCancel: Boolean,
+    isCancel: Boolean = false,
+    errorCode: String = "",
+    errorDescription: String = "",
   ): WritableNativeMap {
     val failureResponse =
       WritableNativeMap().apply {
         putString("message", message)
         putBoolean("isCancel", isCancel)
-        putString("lastErrorCodeFromNaverSDK", NaverIdLoginSDK.getLastErrorCode().code)
-        putString("lastErrorDescriptionFromNaverSDK", NaverIdLoginSDK.getLastErrorDescription() ?: "")
+        putString("lastErrorCodeFromNaverSDK", errorCode)
+        putString("lastErrorDescriptionFromNaverSDK", errorDescription)
       }
     return WritableNativeMap().apply {
       putBoolean("isSuccess", false)
@@ -212,41 +314,37 @@ class NaverLoginModule(
   // -------------------------------------------------------------------------
 
   override fun logout(promise: Promise) {
-    NaverIdLoginSDK.logout()
-    promise.resolve(null)
+    NidOAuth.logout(settle(promise, "LOGOUT_FAILED"))
   }
 
   // -------------------------------------------------------------------------
   // deleteToken
   // -------------------------------------------------------------------------
 
+  // disconnect() revokes on the server first and clears local state only after success.
   override fun deleteToken(promise: Promise) {
-    val callback =
-      object : OAuthLoginCallback {
-        override fun onSuccess() {
-          NaverIdLoginSDK.logout()
-          promise.resolve(null)
-        }
-
-        override fun onFailure(
-          httpStatus: Int,
-          message: String,
-        ) {
-          promise.reject("DELETE_TOKEN_FAILED", message)
-        }
-
-        override fun onError(
-          errorCode: Int,
-          message: String,
-        ) {
-          promise.reject("DELETE_TOKEN_ERROR", message)
-        }
-      }
-    // Revoke server-side first; clear local state (logout) only after server confirms.
-    // In SDK v5.x, callDeleteTokenApi lives on NidOAuthLogin (not NaverIdLoginSDK)
-    // and reads the application context from the SDK's init() state, so no context arg.
-    NidOAuthLogin().callDeleteTokenApi(callback)
+    whenReady(
+      onReady = { NidOAuth.disconnect(settle(promise, "DELETE_TOKEN_FAILED")) },
+      onUnavailable = { message -> promise.reject("DELETE_TOKEN_FAILED", message) },
+    )
   }
+
+  private fun settle(
+    promise: Promise,
+    code: String,
+  ): NidOAuthCallback =
+    object : NidOAuthCallback {
+      override fun onSuccess() {
+        promise.resolve(null)
+      }
+
+      override fun onFailure(
+        errorCode: String,
+        errorDesc: String,
+      ) {
+        promise.reject(code, errorDesc.ifEmpty { errorCode })
+      }
+    }
 
   // -------------------------------------------------------------------------
   // getProfile
