@@ -3,6 +3,7 @@ export type {
   GetProfileResponse,
   NaverLoginFailureResponse,
   NaverLoginInitParams,
+  NaverLoginOptions,
   NaverLoginResponse,
   NaverLoginSuccessResponse,
   NaverProfileData,

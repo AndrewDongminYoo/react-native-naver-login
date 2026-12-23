@@ -2,20 +2,23 @@ import NativeNaverLogin from './NativeNaverLogin';
 import type {
   GetProfileResponse,
   NaverLoginInitParams,
+  NaverLoginOptions,
   NaverLoginResponse,
 } from './NativeNaverLogin';
+
+const DEFAULT_SCOPES = ['profile'];
 
 const NaverLogin = {
   initialize(params: NaverLoginInitParams): void {
     NativeNaverLogin.initialize(params);
   },
 
-  login(): Promise<NaverLoginResponse> {
-    return NativeNaverLogin.login() as Promise<NaverLoginResponse>;
-  },
-
-  refreshToken(): Promise<NaverLoginResponse> {
-    return NativeNaverLogin.refreshToken() as Promise<NaverLoginResponse>;
+  login(options: NaverLoginOptions = {}): Promise<NaverLoginResponse> {
+    const { nonce, scopes } = options;
+    return NativeNaverLogin.login(
+      scopes?.length ? [...scopes] : DEFAULT_SCOPES,
+      nonce ?? null
+    ) as Promise<NaverLoginResponse>;
   },
 
   logout(): Promise<void> {

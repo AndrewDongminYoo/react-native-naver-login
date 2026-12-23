@@ -14,8 +14,6 @@ import NaverLogin, {
 } from 'react-native-naver-login-turbo';
 
 const CLIENT_ID = 'YOUR_CLIENT_ID';
-const CLIENT_SECRET = 'YOUR_CLIENT_SECRET';
-const URL_SCHEME = 'naverloginexample';
 
 type AppState =
   | { kind: 'idle' }
@@ -32,15 +30,15 @@ export default function App() {
   useEffect(() => {
     NaverLogin.initialize({
       consumerKey: CLIENT_ID,
-      consumerSecret: CLIENT_SECRET,
       appName: 'NaverLoginExample',
-      serviceUrlSchemeIOS: URL_SCHEME,
     });
   }, []);
 
   const handleLogin = async () => {
     setState({ kind: 'loading' });
-    const result = await NaverLogin.login();
+    const result = await NaverLogin.login({
+      scopes: ['openid', 'profile'],
+    });
 
     if (!result.isSuccess || !result.successResponse) {
       const msg = result.failureResponse?.isCancel
@@ -59,19 +57,6 @@ export default function App() {
       setProfile(profileResult.response);
     } catch (e) {
       Alert.alert('프로필 조회 실패', String(e));
-    }
-  };
-
-  const handleRefreshToken = async () => {
-    const result = await NaverLogin.refreshToken();
-    if (result.isSuccess && result.successResponse) {
-      setState({ kind: 'loggedIn', token: result.successResponse });
-      Alert.alert('토큰 갱신 성공', '새 access token을 발급받았습니다.');
-    } else {
-      Alert.alert(
-        '토큰 갱신 실패',
-        result.failureResponse?.message ?? '다시 로그인해 주세요.'
-      );
     }
   };
 
@@ -131,6 +116,10 @@ export default function App() {
             <Text style={styles.value}>
               {state.token.expiresAtUnixSecondString}
             </Text>
+            <Text style={styles.label}>ID Token</Text>
+            <Text style={styles.value} numberOfLines={2}>
+              {state.token.idToken ?? '-'}
+            </Text>
           </View>
 
           {profile && (
@@ -143,10 +132,6 @@ export default function App() {
               <Text style={styles.value}>{profile.nickname ?? '-'}</Text>
             </View>
           )}
-
-          <TouchableOpacity style={styles.button} onPress={handleRefreshToken}>
-            <Text style={styles.buttonText}>토큰 갱신</Text>
-          </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.button, styles.logoutButton]}

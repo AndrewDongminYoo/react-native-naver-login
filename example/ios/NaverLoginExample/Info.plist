@@ -30,10 +30,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>naverloginexample</string>
+			<string>NidOAuth</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>naverloginexample</string>
+				<string>nidlogin.$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 			</array>
 		</dict>
 	</array>

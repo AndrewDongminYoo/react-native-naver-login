@@ -1,0 +1,15 @@
+{
+  "originHash" : "dd0a1f046d5ab1865c0202dbcbf2cf40023badfac1d3fd0948e4c65a44de9a02",
+  "pins" : [
+    {
+      "identity" : "naveridlogin-sdk-ios-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/naver/naveridlogin-sdk-ios-swift",
+      "state" : {
+        "revision" : "5c958c9600a1172e4987e5cdadc180e620cfcb05",
+        "version" : "6.0.0"
+      }
+    }
+  ],
+  "version" : 3
+}

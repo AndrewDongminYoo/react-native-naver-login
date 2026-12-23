@@ -16,7 +16,16 @@ Pod::Spec.new do |s|
   s.source_files = "ios/**/*.{h,m,mm,swift,cpp}"
   s.private_header_files = "ios/**/*.h"
 
-  s.dependency 'naveridlogin-sdk-ios'
+  s.swift_version = "5.9"
+  s.pod_target_xcconfig = { "DEFINES_MODULE" => "YES" }
+
+  # The Naver SDK dropped CocoaPods in 6.0.0, so it resolves through Swift Package Manager.
+  spm_dependency(
+    s,
+    url: "https://github.com/naver/naveridlogin-sdk-ios-swift",
+    requirement: { kind: "exactVersion", version: "6.0.0" },
+    products: ["NidThirdPartyLogin"]
+  )
 
   install_modules_dependencies(s)
 end

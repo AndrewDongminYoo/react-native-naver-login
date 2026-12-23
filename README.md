@@ -8,7 +8,7 @@
 
 **React Native New Architecture (TurboModule)** library for Naver OAuth 2.0 login on iOS and Android.
 
-Designed to be API-compatible with [`@react-native-seoul/naver-login`](https://github.com/crossplatformkorea/react-native-naver-login), so it can serve as a drop-in replacement in existing projects.
+The API follows [`@react-native-seoul/naver-login`](https://github.com/crossplatformkorea/react-native-naver-login), but it is not a drop-in replacement because it uses Naver SDK 6. See [Migrating](#migrating-from-react-native-seoulnaver-login).
 
 > **New Architecture only.** This library does not support the legacy Bridge (Old Architecture).
 
@@ -37,11 +37,14 @@ Designed to be API-compatible with [`@react-native-seoul/naver-login`](https://g
 
 | Item                  | Minimum version                   |
 | --------------------- | --------------------------------- |
-| React Native          | 0.76+ (New Architecture required) |
+| React Native          | 0.80+ (New Architecture required) |
 | iOS                   | 15.1+                             |
 | Android               | API 24 (Android 7.0)+             |
-| Xcode                 | 15+                               |
+| Xcode                 | 16+                               |
 | Android Gradle Plugin | 8.x+                              |
+| Kotlin                | 2.1+                              |
+
+Naver SDK 6 is built with Kotlin 2.2, which Kotlin 2.0 cannot read. React Native 0.80 is the first version that defaults to Kotlin 2.1.
 
 ---
 
@@ -53,8 +56,8 @@ Before using this library, register your application at the [Naver Developer Con
 2. Configure the login service environment:
    - **iOS**: Enter your iOS Bundle ID (e.g., `com.example.myapp`)
    - **Android**: Enter your Android package name (e.g., `com.example.myapp`)
-3. After registration, note your **Client ID** (`consumerKey`) and **Client Secret** (`consumerSecret`).
-4. For iOS, decide on a **URL Scheme** for the OAuth callback (e.g., `naverlogin.myapp`).
+3. For Android, also register the signature hash of every certificate that signs your app. See [Physical device testing](#physical-device-testing--android).
+4. After registration, note your **Client ID** (`consumerKey`). The app does not need the Client Secret.
 
 ---
 
@@ -72,11 +75,11 @@ yarn add react-native-naver-login-turbo
 cd ios && pod install
 ```
 
-The podspec automatically pulls in `naveridlogin-sdk-ios` via CocoaPods. No manual SDK download or framework setup is needed.
+The podspec pulls in [`naveridlogin-sdk-ios-swift`](https://github.com/naver/naveridlogin-sdk-ios-swift) 6.0.0 through Swift Package Manager. CocoaPods still links the library itself. `pod install` can print an `[SPM] WARNING` about static linking; this SDK links statically.
 
 ### Android
 
-`com.navercorp.nid:oauth:5.10.0` is automatically added from Maven Central via `android/build.gradle`. No additional steps required.
+`com.navercorp.nid:oauth:6.0.0` is added automatically from Maven Central. No additional steps required.
 
 ---
 
@@ -92,11 +95,13 @@ Register a URL Scheme so your app can receive the OAuth callback from the Naver 
   <dict>
     <key>CFBundleURLSchemes</key>
     <array>
-      <string>YOUR_URL_SCHEME</string>
+      <string>nidlogin.$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     </array>
   </dict>
 </array>
 ```
+
+The scheme is fixed: `nidlogin.` followed by your bundle identifier. The SDK does not accept another one.
 
 ### Info.plist — Naver App Allowlist
 
@@ -110,33 +115,31 @@ Allow the system to query whether the Naver app is installed.
 </array>
 ```
 
-### No AppDelegate Changes Needed
+### AppDelegate — Forward URLs
 
-This library subscribes to `RCTOpenURLNotification` internally to handle the OAuth callback URL. **You do not need to add an `openURL:` handler to your `AppDelegate`.**
+This library receives the callback URL through React Native's `RCTLinkingManager`. Expo already forwards URLs to it. In a React Native CLI app, add this method to `AppDelegate` unless you already have it for deep links.
+
+```swift
+func application(
+  _ app: UIApplication,
+  open url: URL,
+  options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+) -> Bool {
+  RCTLinkingManager.application(app, open: url, options: options)
+}
+```
+
+Do not add any Naver-specific URL code.
 
 ---
 
 ## Android Setup
 
-### AndroidManifest.xml
-
-Register the Naver login activity.
-
-```xml
-<application ...>
-  <activity
-    android:name="com.navercorp.nid.oauth.OAuthLoginActivity"
-    android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-</application>
-```
+The SDK manifest declares its own activities, so `AndroidManifest.xml` needs no entry. Delete the `OAuthLoginActivity` that you added for 0.1.x: SDK 6 does not contain that class.
 
 ### ProGuard
 
-If you use ProGuard, add the following rule.
-
-```plaintext
--keep class com.navercorp.nid.** { *; }
-```
+The SDK ships its own consumer rules. No additional rule is required.
 
 ---
 
@@ -151,9 +154,7 @@ import NaverLogin from 'react-native-naver-login-turbo';
 
 NaverLogin.initialize({
   consumerKey: 'YOUR_CLIENT_ID',
-  consumerSecret: 'YOUR_CLIENT_SECRET',
   appName: 'MyApp',
-  serviceUrlSchemeIOS: 'YOUR_URL_SCHEME', // iOS only
   disableNaverAppAuthIOS: false, // iOS only, default false
 });
 ```
@@ -164,7 +165,7 @@ NaverLogin.initialize({
 const result = await NaverLogin.login();
 
 if (result.isSuccess && result.successResponse) {
-  const { accessToken, refreshToken, tokenType, expiresAtUnixSecondString } =
+  const { accessToken, tokenType, expiresAtUnixSecondString } =
     result.successResponse;
   console.log('Login succeeded:', accessToken);
 } else if (result.failureResponse?.isCancel) {
@@ -175,6 +176,30 @@ if (result.isSuccess && result.successResponse) {
 ```
 
 > **Important:** `login()` never rejects. Both errors and cancellations resolve as `{ isSuccess: false, failureResponse: { ... } }`. Check `result.isSuccess` — do not use `try/catch` to detect failure.
+
+### Verify the User on Your Server (OpenID Connect)
+
+Do not treat an access token from the app as proof of identity: a token issued to another app also returns a profile. Request an ID token and verify it on your server.
+
+```typescript
+const nonce = await fetchNonceFromYourServer();
+const result = await NaverLogin.login({
+  nonce,
+  scopes: ['openid', 'profile'],
+});
+
+if (result.isSuccess) {
+  await sendToYourServer(result.successResponse?.idToken);
+}
+```
+
+This library and the Naver SDK do not verify the signature. Your server must check all of these:
+
+- The RS256 signature, with the keys from `https://nid.naver.com/oauth2/jwks`
+- `iss` is `https://nid.naver.com`
+- `aud` is your Client ID
+- `exp` is in the future
+- `nonce` is the value your server issued, and it was not used before
 
 ### Get Profile
 
@@ -229,9 +254,7 @@ export default function LoginScreen() {
   useEffect(() => {
     NaverLogin.initialize({
       consumerKey: 'YOUR_CLIENT_ID',
-      consumerSecret: 'YOUR_CLIENT_SECRET',
       appName: 'MyApp',
-      serviceUrlSchemeIOS: 'YOUR_URL_SCHEME',
     });
   }, []);
 
@@ -268,19 +291,24 @@ export default function LoginScreen() {
 
 ### `NaverLogin.initialize(params)`
 
-| Parameter                | Type      | Required     | Description                                       |
-| ------------------------ | --------- | ------------ | ------------------------------------------------- |
-| `consumerKey`            | `string`  | ✓            | Client ID from Naver Developer Console            |
-| `consumerSecret`         | `string`  | ✓            | Client Secret from Naver Developer Console        |
-| `appName`                | `string`  | ✓            | App name displayed on the login screen            |
-| `serviceUrlSchemeIOS`    | `string`  | iOS required | URL Scheme for the iOS OAuth callback             |
-| `disableNaverAppAuthIOS` | `boolean` | —            | Disable native Naver app login (default: `false`) |
+| Parameter                | Type      | Required | Description                                       |
+| ------------------------ | --------- | -------- | ------------------------------------------------- |
+| `consumerKey`            | `string`  | ✓        | Client ID from Naver Developer Console            |
+| `appName`                | `string`  | ✓        | App name displayed on the login screen            |
+| `disableNaverAppAuthIOS` | `boolean` | —        | Disable native Naver app login (default: `false`) |
 
 Returns: `void` (synchronous)
 
+The iOS SDK accepts one Client ID per process. A later call with a different `consumerKey` or `appName` has no effect on iOS until the app restarts.
+
 ---
 
-### `NaverLogin.login()`
+### `NaverLogin.login(options?)`
+
+| Option   | Type                | Default       | Description                                                         |
+| -------- | ------------------- | ------------- | ------------------------------------------------------------------- |
+| `nonce`  | `string`            | SDK-generated | Value bound to the ID token. Ignored unless `openid` is in `scopes` |
+| `scopes` | `readonly string[]` | `['profile']` | Scopes to request. Add `openid` to receive an ID token              |
 
 Returns: `Promise<NaverLoginResponse>` — **never rejects.**
 
@@ -293,9 +321,9 @@ type NaverLoginResponse = {
 
 type NaverLoginSuccessResponse = {
   accessToken: string;
-  refreshToken: string;
   expiresAtUnixSecondString: string; // Unix timestamp in seconds, as a string
   tokenType: string; // typically "Bearer"
+  idToken?: string; // raw JWT, only when scopes includes 'openid'
 };
 
 type NaverLoginFailureResponse = {
@@ -305,30 +333,6 @@ type NaverLoginFailureResponse = {
   lastErrorDescriptionFromNaverSDK?: string; // Android only
 };
 ```
-
----
-
-### `NaverLogin.refreshToken()`
-
-Returns: `Promise<NaverLoginResponse>` — **never rejects** (same contract as `login()`).
-
-Reissues the access token using the refresh token stored by the SDK after login.
-Naver access tokens expire after 1 hour, so call this to obtain a fresh `accessToken` without prompting the user to log in again.
-
-On success it resolves with a new `successResponse` token bundle (same shape as `login()`).
-If the refresh token is missing or expired, it resolves as `{ isSuccess: false, failureResponse: {...} }` — treat that as a signal to run `login()` again.
-
-```typescript
-const result = await NaverLogin.refreshToken();
-if (result.isSuccess) {
-  const { accessToken, expiresAtUnixSecondString } = result.successResponse!;
-} else {
-  // refresh token expired — fall back to a full login
-  await NaverLogin.login();
-}
-```
-
-> Uses `requestAccessTokenWithRefreshToken` (iOS) / `NidOAuthLogin().callRefreshAccessTokenApi` (Android). This method is **additive** — it does not exist on `@react-native-seoul/naver-login`.
 
 ---
 
@@ -404,7 +408,9 @@ try {
 
 ### Concurrent login protection
 
-On both iOS and Android, if a second `login()` call arrives while one is already in progress, it immediately resolves as `{ isSuccess: false }`. Wait for the current login to finish before issuing a new one.
+On both iOS and Android, if a second `login()` call arrives while one is already in progress, it immediately resolves as `{ isSuccess: false }`.
+
+The Naver SDK does not report a user who leaves the Naver app and returns without an answer, so that `login()` stays pending. Keep the login button enabled when your app returns to the foreground: the next `login()` resolves the pending one with `isCancel: true` and starts again.
 
 ### `logout` vs `deleteToken`
 
@@ -416,13 +422,13 @@ On both iOS and Android, if a second `login()` call arrives while one is already
 | Can reject           | ✓               | ✓                   |
 | Use case             | Simple sign-out | Full account unlink |
 
-### No AppDelegate changes needed (iOS)
+### Token expiry
 
-When `initialize()` is called, the library subscribes to `RCTOpenURLNotification` to automatically process the return URL from the Naver app. **If you previously added an `openURL:` handler in your AppDelegate for Naver, remove it** to avoid conflicts.
+SDK 6 does not issue a refresh token. When the access token expires, call `login()` again. If your server keeps its own session, the Naver token only has to live until your server has verified the login.
 
 ### Naver app not installed (iOS)
 
-When `disableNaverAppAuthIOS` is `false` (default), the library attempts native app login if the Naver app is installed. If it is not installed, it automatically falls back to an in-app WebView login.
+When `disableNaverAppAuthIOS` is `false` (default), the library attempts native app login if the Naver app is installed. If it is not installed, it automatically falls back to an in-app browser login.
 
 ### Parsing `expiresAtUnixSecondString`
 
@@ -446,20 +452,18 @@ Register an application at [developers.naver.com](https://developers.naver.com/a
 | --------------------------------- | --------------------------------------------------------------------------- |
 | API                               | Naver Login                                                                 |
 | iOS Bundle ID                     | Bundle ID from Xcode (e.g., `org.reactjs.native.example.NaverLoginExample`) |
-| Android package name              | `com.naverloginexample`                                                     |
+| Android package name              | `naverlogin.example`                                                        |
 | Android app signature (`keyhash`) | Debug keystore hash extracted via `adb shell` or `keytool`                  |
 
-After registration you will receive a **Client ID** and **Client Secret**.
+After registration you will receive a **Client ID**.
 
 #### Step 2: Set credentials in `example/src/App.tsx`
 
-Replace the three constants at the top of the file with your actual values.
+Replace the constant at the top of the file with your Client ID.
 
 ```typescript
 // example/src/App.tsx
 const CLIENT_ID = 'YOUR_CLIENT_ID'; // ← your Client ID
-const CLIENT_SECRET = 'YOUR_CLIENT_SECRET'; // ← your Client Secret
-const URL_SCHEME = 'naverloginexample'; // ← already configured, no change needed
 ```
 
 #### Step 3: iOS `Info.plist` (already configured)
@@ -473,7 +477,7 @@ const URL_SCHEME = 'naverloginexample'; // ← already configured, no change nee
   <dict>
     <key>CFBundleURLSchemes</key>
     <array>
-      <string>naverloginexample</string>
+      <string>nidlogin.$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     </array>
   </dict>
 </array>
@@ -486,19 +490,9 @@ const URL_SCHEME = 'naverloginexample'; // ← already configured, no change nee
 </array>
 ```
 
-> **A missing `CFBundleURLSchemes` entry is the most common mistake.** Without it, the app never receives the OAuth callback, resulting in `Failed to open URL naverloginexample://thirdPartyLoginResult`.
+> Without the `CFBundleURLSchemes` entry, the app never receives the callback from the Naver app.
 
-#### Step 4: Android `AndroidManifest.xml` (already configured)
-
-`example/android/app/src/main/AndroidManifest.xml` already includes the following activity.
-
-```xml
-<activity
-  android:name="com.navercorp.nid.oauth.OAuthLoginActivity"
-  android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-```
-
-#### Step 5: Run the example app
+#### Step 4: Run the example app
 
 ```sh
 # Install dependencies (first time only)
@@ -515,7 +509,7 @@ yarn example android # Android Emulator or physical device
 
 ### Physical device testing — iOS
 
-The iOS Simulator does not have the Naver app, so login falls back to WebView. To test native Naver app login on a real device, ensure you have a valid **Team** and **Provisioning Profile** set in Xcode.
+The iOS Simulator does not have the Naver app, so login falls back to the in-app browser. To test native Naver app login on a real device, ensure you have a valid **Team** and **Provisioning Profile** set in Xcode.
 
 ### Physical device testing — Android
 
@@ -525,10 +519,10 @@ Extract the **app signature hash** to register with the Naver Developer Console.
 # Extract debug keystore hash (for development)
 keytool -exportcert -keystore ~/.android/debug.keystore \
   -alias androiddebugkey -storepass android | \
-  openssl sha1 -binary | openssl base64
+  openssl sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '='
 ```
 
-Paste the output into the Android app registration field labeled "SHA-1 fingerprint of the app signing certificate" in the Naver Developer Console.
+Register the output in the Android settings of your application in the Naver Developer Console. The value is the SHA-256 digest of the signing certificate in unpadded base64url. SDK 6 sends it with every login, so register one value per certificate: debug, upload, and the Play App Signing key. A hash that you made for 0.1.x with SHA-1 does not match.
 
 ---
 
@@ -536,30 +530,32 @@ Paste the output into the Android app registration field labeled "SHA-1 fingerpr
 
 ### What changed
 
-| Item                  | Before (`@react-native-seoul`) | This library                      |
-| --------------------- | ------------------------------ | --------------------------------- |
-| Architecture          | Old Bridge                     | New Architecture (TurboModule)    |
-| `getAgreement`        | Supported                      | **Not ported** (see note below)   |
-| AppDelegate setup     | Required                       | **Not required**                  |
-| iOS `openURL` handler | Added in AppDelegate           | Handled internally by the library |
+| Item                  | Before (`@react-native-seoul`) | This library                    |
+| --------------------- | ------------------------------ | ------------------------------- |
+| Architecture          | Old Bridge                     | New Architecture (TurboModule)  |
+| `getAgreement`        | Supported                      | **Not ported** (see note below) |
+| Naver SDK             | iOS 4.x, Android 5.x           | 6.0.0 on both platforms         |
+| `consumerSecret`      | Required                       | **Removed** (the SDK uses PKCE) |
+| iOS URL scheme        | `serviceUrlSchemeIOS`          | Fixed: `nidlogin.<bundle ID>`   |
+| `refreshToken`        | In the response                | **Removed** (no longer issued)  |
+| ID token              | Not supported                  | Request the `openid` scope      |
+| iOS `openURL` handler | Naver-specific code            | `RCTLinkingManager` forwarding  |
 
 > **Note on `getAgreement`.** It is **not** deprecated — `GET https://openapi.naver.com/v1/nid/agreement` is still live and documented, and the upstream package still ships it. It is a niche feature usable only by apps enrolled in Naver's "약관 동의 대행" (consent-delegation) program, and it is a plain REST call that never touches native code. We deliberately left it out because wrapping a bare `fetch` in this library adds little value: an app that needs it can call the endpoint directly with its own API client (same `Authorization: Bearer <accessToken>` header used by `getProfile`). An earlier version of this table incorrectly labelled it "deprecated"; that claim was unsourced and is wrong.
 
 ### What stayed the same
 
-- `initialize()`, `login()`, `logout()`, `deleteToken()`, `getProfile()` signatures are identical
-- `NaverLoginResponse`, `NaverLoginSuccessResponse`, `NaverLoginFailureResponse`, `GetProfileResponse`, `NaverProfileData` types are identical
+- `logout()`, `deleteToken()` and `getProfile()` signatures are identical, and `login()` still works without arguments
+- `NaverLoginFailureResponse`, `GetProfileResponse` and `NaverProfileData` types are identical
 - The `login()` never-rejects contract is preserved
 
 ---
 
 ## Troubleshooting
 
-### iOS build error: `naveridlogin-sdk-ios` not found
+### iOS build error: no such module `NidThirdPartyLogin`
 
-```sh
-cd ios && pod install --repo-update
-```
+Run `pod install` again, then run **File → Packages → Resolve Package Versions** in Xcode. Open the `.xcworkspace`, not the `.xcodeproj`.
 
 ### iOS build error: missing `ReactCodegen` generated files
 
@@ -572,13 +568,13 @@ echo 'export NODE_BINARY="$(command -v node)"' > .xcode.env.local
 
 ### iOS: app does not return after login
 
-1. Verify that the URL Scheme in `Info.plist` matches the `serviceUrlSchemeIOS` value passed to `initialize()`.
+1. Verify that `Info.plist` has the `nidlogin.<bundle ID>` scheme and that `AppDelegate` forwards URLs to `RCTLinkingManager`.
 2. Verify that the iOS Bundle ID registered in the Naver Developer Console matches your actual Bundle ID.
 3. Verify that `LSApplicationQueriesSchemes` contains both `naversearchapp` and `naversearchthirdlogin`.
 
-### Android build error: Manifest merger conflict
+### Android build error: incompatible Kotlin metadata
 
-Check whether `OAuthLoginActivity` is declared more than once. The current library manifest is empty, so your app should declare `OAuthLoginActivity` exactly once in the app's `AndroidManifest.xml`.
+`metadata is 2.2.0, expected version is 2.0.0` means that your app uses Kotlin 2.0. Raise `kotlinVersion` to 2.1 or later.
 
 ### Android: `login()` immediately returns `isSuccess: false`
 

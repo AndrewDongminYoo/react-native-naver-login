@@ -7,6 +7,33 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for versioning.
 
 ## [Unreleased]
 
+This release moves to Naver SDK 6.0.0 on both platforms and changes the public API.
+
+### Added
+
+- `login()` accepts `scopes` and `nonce`. With the `openid` scope, `successResponse.idToken` holds the ID token for server-side verification.
+
+### Changed
+
+- **Breaking:** the minimum versions are React Native 0.80, Kotlin 2.1 and Xcode 16.
+- **Breaking:** the iOS callback scheme is fixed to `nidlogin.<bundle identifier>`. Replace the scheme in `Info.plist`.
+- **Breaking:** the Android signature hash registered in the Naver Developer Console must be the SHA-256 digest in base64url, not SHA-1.
+- The iOS SDK resolves through Swift Package Manager, because Naver dropped CocoaPods in 6.0.0.
+- Android `login()` reports a declined consent screen as a cancellation, as iOS does.
+- `logout()` rejects when `initialize()` was not called.
+
+### Removed
+
+- **Breaking:** `consumerSecret` and `serviceUrlSchemeIOS` from `initialize()`. The SDK uses PKCE, so remove the Client Secret from your app.
+- **Breaking:** `refreshToken()` and `successResponse.refreshToken`. The SDK no longer issues a refresh token.
+- The Android `OAuthLoginActivity` declaration. Delete it from your `AndroidManifest.xml`.
+
+### Fixed
+
+- A user who left the Naver app without an answer could not log in again until the app restarted. The next `login()` now cancels the abandoned request.
+- iOS passed the callback URL from the Naver app to the SDK as a string instead of a URL.
+- The README said that React Native CLI apps need no `AppDelegate` change. They must forward URLs to `RCTLinkingManager`.
+
 ## [0.1.5] - 2026-07-09
 
 ### Added

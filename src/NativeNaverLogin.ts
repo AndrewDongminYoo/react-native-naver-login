@@ -9,17 +9,23 @@ import { TurboModuleRegistry, type TurboModule } from 'react-native';
 
 export type NaverLoginInitParams = {
   consumerKey: string;
-  consumerSecret: string;
   appName: string;
   disableNaverAppAuthIOS?: boolean;
-  serviceUrlSchemeIOS?: string;
+};
+
+export type NaverLoginOptions = {
+  // Bound to the ID token. The SDK ignores it unless scopes includes 'openid'.
+  nonce?: string;
+  // Defaults to ['profile']. Add 'openid' to receive an ID token.
+  scopes?: readonly string[];
 };
 
 export type NaverLoginSuccessResponse = {
   accessToken: string;
-  refreshToken: string;
   expiresAtUnixSecondString: string;
   tokenType: string;
+  // Raw JWT, present only when scopes includes 'openid'. Its signature is not verified.
+  idToken?: string;
 };
 
 export type NaverLoginFailureResponse = {
@@ -63,8 +69,7 @@ export type GetProfileResponse = {
 
 export interface Spec extends TurboModule {
   initialize(params: NaverLoginInitParams): void;
-  login(): Promise<Object>;
-  refreshToken(): Promise<Object>;
+  login(scopes: string[], nonce: string | null): Promise<Object>;
   logout(): Promise<void>;
   deleteToken(): Promise<void>;
   getProfile(accessToken: string): Promise<Object>;
