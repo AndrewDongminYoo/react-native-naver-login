@@ -27,8 +27,10 @@ export default function App() {
     null
   );
 
-  // Drops the result of a login that the user cancelled or replaced.
-  const loginAttempt = useRef(0);
+  // A retry can replace the pending login or be refused while that login is still
+  // active, so a failure counts only when no other request of the session is pending.
+  // Cancelling starts a new session and discards every earlier result.
+  const loginSession = useRef({ pending: 0 });
 
   useEffect(() => {
     NaverLogin.initialize({
@@ -38,15 +40,22 @@ export default function App() {
   }, []);
 
   const handleLogin = async () => {
-    const attempt = ++loginAttempt.current;
+    const session = loginSession.current;
+    session.pending += 1;
     setState({ kind: 'loading' });
     const result = await NaverLogin.login({
       scopes: ['openid', 'profile'],
     });
 
-    if (attempt !== loginAttempt.current) return;
+    session.pending -= 1;
+    if (session !== loginSession.current) {
+      // The SDK stores the token even though the user cancelled here.
+      if (result.isSuccess) await NaverLogin.logout().catch(() => {});
+      return;
+    }
 
     if (!result.isSuccess || !result.successResponse) {
+      if (session.pending > 0) return;
       const msg = result.failureResponse?.isCancel
         ? '로그인이 취소되었습니다.'
         : (result.failureResponse?.message ?? '알 수 없는 오류');
@@ -67,7 +76,7 @@ export default function App() {
   };
 
   const handleCancelLogin = () => {
-    loginAttempt.current += 1;
+    loginSession.current = { pending: 0 };
     setState({ kind: 'idle' });
   };
 
