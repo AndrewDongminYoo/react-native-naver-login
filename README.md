@@ -4,9 +4,10 @@
 [![license](https://img.shields.io/npm/l/react-native-naver-login-turbo)](./LICENSE)
 [![platform - ios](https://img.shields.io/badge/platform-iOS%2015.1%2B-blue?logo=apple)](https://developer.apple.com)
 [![platform - android](https://img.shields.io/badge/platform-Android%2024%2B-green?logo=android)](https://developer.android.com)
+[![naver sdk](https://img.shields.io/badge/Naver%20Login%20SDK-6.0.0-03C75A?logo=naver)](#supported-naver-sdk)
 [![new architecture](https://img.shields.io/badge/New%20Architecture-TurboModule-orange)](https://reactnative.dev/docs/the-new-architecture/landing-page)
 
-**React Native New Architecture (TurboModule)** library for Naver OAuth 2.0 login on iOS and Android.
+**React Native New Architecture (TurboModule)** library for Naver OAuth 2.0 login on iOS and Android, built on **Naver Login SDK 6.0.0** (PKCE and OpenID Connect).
 
 The API follows [`@react-native-seoul/naver-login`](https://github.com/crossplatformkorea/react-native-naver-login), but it is not a drop-in replacement because it uses Naver SDK 6. See [Migrating](#migrating-from-react-native-seoulnaver-login).
 
@@ -18,6 +19,7 @@ The API follows [`@react-native-seoul/naver-login`](https://github.com/crossplat
 
 ## Table of Contents
 
+- [Supported Naver SDK](#supported-naver-sdk)
 - [Requirements](#requirements)
 - [Naver Developer Console Setup](#naver-developer-console-setup)
 - [Installation](#installation)
@@ -30,6 +32,15 @@ The API follows [`@react-native-seoul/naver-login`](https://github.com/crossplat
 - [Migrating from @react-native-seoul/naver-login](#migrating-from-react-native-seoulnaver-login)
 - [Troubleshooting](#troubleshooting)
 - [License](#license)
+
+---
+
+## Supported Naver SDK
+
+| Library version | iOS SDK                                                                                                      | Android SDK                                                                                              | Client Secret in the app |
+| --------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------ |
+| 0.2.0 or later  | [`naveridlogin-sdk-ios-swift` 6.0.0](https://github.com/naver/naveridlogin-sdk-ios-swift/releases/tag/6.0.0) | [`com.navercorp.nid:oauth` 6.0.0](https://github.com/naver/naveridlogin-sdk-android/releases/tag/v6.0.0) | Not used                 |
+| 0.1.x           | `naveridlogin-sdk-ios` 4.x (no longer supported by Naver)                                                    | `com.navercorp.nid:oauth` 5.x                                                                            | Required                 |
 
 ---
 
@@ -54,9 +65,10 @@ Before using this library, register your application at the [Naver Developer Con
 
 1. **Register an application** → Select **Naver Login** as the API to use.
 2. Configure the login service environment:
+   - Select the environments labeled **SDK v6.0.0 or later** (`SDK v6.0.0 이상`). They allow a login without a Client Secret.
    - **iOS**: Enter your iOS Bundle ID (e.g., `com.example.myapp`)
    - **Android**: Enter your Android package name (e.g., `com.example.myapp`)
-3. For Android, also register the signature hash of every certificate that signs your app. See [Physical device testing](#physical-device-testing--android).
+3. For Android, also register the SHA-256 fingerprint of every certificate that signs your app. See [Physical device testing](#physical-device-testing--android).
 4. After registration, note your **Client ID** (`consumerKey`). The app does not need the Client Secret.
 
 ---
@@ -144,6 +156,16 @@ func application(
   options: [UIApplication.OpenURLOptionsKey: Any] = [:]
 ) -> Bool {
   RCTLinkingManager.application(app, open: url, options: options)
+}
+```
+
+If your app uses the UIKit scene lifecycle, iOS sends the URL to the scene delegate instead. Add this method there. Apps built with the iOS 27 SDK must use scenes; see `example/ios/NaverLoginExample/AppDelegate.swift`.
+
+```swift
+func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+  for context in URLContexts {
+    RCTLinkingManager.application(UIApplication.shared, open: context.url, options: [:])
+  }
 }
 ```
 
@@ -468,12 +490,12 @@ The `example/` directory contains a working sample app. Complete the checklist b
 
 Register an application at [developers.naver.com](https://developers.naver.com/apps/#/register).
 
-| Field                             | Value                                                                       |
-| --------------------------------- | --------------------------------------------------------------------------- |
-| API                               | Naver Login                                                                 |
-| iOS Bundle ID                     | Bundle ID from Xcode (e.g., `org.reactjs.native.example.NaverLoginExample`) |
-| Android package name              | `naverlogin.example`                                                        |
-| Android app signature (`keyhash`) | Debug keystore hash extracted via `adb shell` or `keytool`                  |
+| Field                       | Value                                                    |
+| --------------------------- | -------------------------------------------------------- |
+| API                         | Naver Login                                              |
+| iOS Bundle ID               | `naverlogin.example`                                     |
+| Android package name        | `naverlogin.example`                                     |
+| Android signing certificate | [SHA-256 fingerprint](#physical-device-testing--android) |
 
 After registration you will receive a **Client ID**.
 
@@ -533,16 +555,15 @@ The iOS Simulator does not have the Naver app, so login falls back to the in-app
 
 ### Physical device testing — Android
 
-Extract the **app signature hash** to register with the Naver Developer Console.
+Get the **SHA-256 fingerprint of the signing certificate** to register with the Naver Developer Console.
 
 ```sh
-# Extract debug keystore hash (for development)
-keytool -exportcert -keystore ~/.android/debug.keystore \
-  -alias androiddebugkey -storepass android | \
-  openssl sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '='
+# Print the fingerprint of the example app's debug keystore
+keytool -list -v -keystore example/android/app/debug.keystore \
+  -alias androiddebugkey -storepass android | grep SHA256:
 ```
 
-Register the output in the Android settings of your application in the Naver Developer Console. The value is the SHA-256 digest of the signing certificate in unpadded base64url. SDK 6 sends it with every login, so register one value per certificate: debug, upload, and the Play App Signing key. A hash that you made for 0.1.x with SHA-1 does not match.
+Register the value after `SHA256:` (`AA:BB:CC:...`) in the Android settings of your application in the Naver Developer Console. Each certificate has its own fingerprint, so register both debug and release. With Play App Signing, register the app signing key from the Play Console, not the upload key. SDK 6 cannot use the SHA-1 hash that you registered for 0.1.x.
 
 ---
 
@@ -588,7 +609,7 @@ echo 'export NODE_BINARY="$(command -v node)"' > .xcode.env.local
 
 ### iOS: app does not return after login
 
-1. Verify that `Info.plist` has the `nidlogin.<bundle ID>` scheme and that `AppDelegate` forwards URLs to `RCTLinkingManager`.
+1. Verify that `Info.plist` has the `nidlogin.<bundle ID>` scheme and that `AppDelegate` or the scene delegate forwards URLs to `RCTLinkingManager`.
 2. Verify that the iOS Bundle ID registered in the Naver Developer Console matches your actual Bundle ID.
 3. Verify that `LSApplicationQueriesSchemes` contains both `naversearchapp` and `naversearchthirdlogin`.
 

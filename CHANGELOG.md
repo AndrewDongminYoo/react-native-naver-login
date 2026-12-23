@@ -7,10 +7,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for versioning.
 
 ## [Unreleased]
 
-This release moves to Naver SDK 6.0.0 on both platforms and changes the public API.
+This release supports Naver Login SDK 6.0.0 on iOS and Android and changes the public API.
 
 ### Added
 
+- Support for Naver Login SDK 6.0.0, with PKCE and OpenID Connect: [`naveridlogin-sdk-ios-swift` 6.0.0](https://github.com/naver/naveridlogin-sdk-ios-swift/releases/tag/6.0.0) on iOS (was `naveridlogin-sdk-ios` 4.x) and [`com.navercorp.nid:oauth` 6.0.0](https://github.com/naver/naveridlogin-sdk-android/releases/tag/v6.0.0) on Android (was 5.x).
 - `login()` accepts `scopes` and `nonce`. With the `openid` scope, `successResponse.idToken` holds the ID token for server-side verification.
 - Expo config plugin that registers the iOS callback scheme and the Naver app query schemes.
 
@@ -18,7 +19,7 @@ This release moves to Naver SDK 6.0.0 on both platforms and changes the public A
 
 - **Breaking:** the minimum versions are React Native 0.80, Kotlin 2.1 and Xcode 16.
 - **Breaking:** the iOS callback scheme is fixed to `nidlogin.<bundle identifier>`. Replace the scheme in `Info.plist`.
-- **Breaking:** the Android signature hash registered in the Naver Developer Console must be the SHA-256 digest in base64url, not SHA-1.
+- **Breaking:** register the SHA-256 fingerprint of each Android signing certificate in the Naver Developer Console. SDK 6 cannot use a SHA-1 hash.
 - The iOS SDK resolves through Swift Package Manager, because Naver dropped CocoaPods in 6.0.0.
 - Android `login()` reports a declined consent screen as a cancellation, as iOS does.
 - `logout()` rejects when `initialize()` was not called.
@@ -33,7 +34,8 @@ This release moves to Naver SDK 6.0.0 on both platforms and changes the public A
 
 - A user who left the Naver app without an answer could not log in again until the app restarted. The next `login()` now cancels the abandoned request.
 - iOS passed the callback URL from the Naver app to the SDK as a string instead of a URL.
-- The README said that React Native CLI apps need no `AppDelegate` change. They must forward URLs to `RCTLinkingManager`.
+- The README said that React Native CLI apps need no `AppDelegate` change. They must forward URLs to `RCTLinkingManager`, from the scene delegate when the app uses scenes.
+- The example app stopped at launch when it was built with the iOS 27 SDK, because it had no scene delegate.
 
 ## [0.1.5] - 2026-07-09
 

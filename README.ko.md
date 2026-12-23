@@ -4,9 +4,10 @@
 [![license](https://img.shields.io/npm/l/react-native-naver-login-turbo)](./LICENSE)
 [![platform - ios](https://img.shields.io/badge/platform-iOS%2015.1%2B-blue?logo=apple)](https://developer.apple.com)
 [![platform - android](https://img.shields.io/badge/platform-Android%2024%2B-green?logo=android)](https://developer.android.com)
+[![naver sdk](https://img.shields.io/badge/Naver%20Login%20SDK-6.0.0-03C75A?logo=naver)](#지원하는-네이버-sdk)
 [![new architecture](https://img.shields.io/badge/New%20Architecture-TurboModule-orange)](https://reactnative.dev/docs/the-new-architecture/landing-page)
 
-React Native **New Architecture(TurboModule)** 기반의 네이버 OAuth 2.0 로그인 라이브러리입니다.
+React Native **New Architecture(TurboModule)** 기반의 네이버 OAuth 2.0 로그인 라이브러리입니다. iOS와 Android 모두 **네이버 로그인 SDK 6.0.0**(PKCE, OpenID Connect)을 사용합니다.
 [`@react-native-seoul/naver-login`](https://github.com/crossplatformkorea/react-native-naver-login)과 비슷한 API를 제공하지만, 네이버 SDK 6을 사용하므로 그대로 교체할 수는 없습니다. [마이그레이션](#react-native-seoulnaver-login-마이그레이션)을 확인하세요.
 
 > **React Native New Architecture 전용입니다.** Old Architecture(Bridge) 환경에서는 동작하지 않습니다.
@@ -17,6 +18,7 @@ React Native **New Architecture(TurboModule)** 기반의 네이버 OAuth 2.0 로
 
 ## 목차
 
+- [지원하는 네이버 SDK](#지원하는-네이버-sdk)
 - [요구사항](#요구사항)
 - [네이버 개발자 센터 설정](#네이버-개발자-센터-설정)
 - [설치](#설치)
@@ -29,6 +31,15 @@ React Native **New Architecture(TurboModule)** 기반의 네이버 OAuth 2.0 로
 - [@react-native-seoul/naver-login 마이그레이션](#react-native-seoulnaver-login-마이그레이션)
 - [문제 해결](#문제-해결)
 - [라이선스](#라이선스)
+
+---
+
+## 지원하는 네이버 SDK
+
+| 라이브러리 버전 | iOS SDK                                                                                                      | Android SDK                                                                                              | 앱의 Client Secret |
+| --------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------ |
+| 0.2.0 이상      | [`naveridlogin-sdk-ios-swift` 6.0.0](https://github.com/naver/naveridlogin-sdk-ios-swift/releases/tag/6.0.0) | [`com.navercorp.nid:oauth` 6.0.0](https://github.com/naver/naveridlogin-sdk-android/releases/tag/v6.0.0) | 사용하지 않음      |
+| 0.1.x           | `naveridlogin-sdk-ios` 4.x (네이버 지원 종료)                                                                | `com.navercorp.nid:oauth` 5.x                                                                            | 필수               |
 
 ---
 
@@ -53,9 +64,10 @@ React Native **New Architecture(TurboModule)** 기반의 네이버 OAuth 2.0 로
 
 1. **애플리케이션 등록** → 사용 API: **네이버 로그인** 선택
 2. 로그인 오픈 API 서비스 환경:
+   - 이름에 **SDK v6.0.0 이상**이 표시된 환경을 선택합니다. 이 환경에서만 Client Secret 없이 로그인할 수 있습니다.
    - **iOS**: iOS Bundle ID 입력 (예: `com.example.myapp`)
    - **Android**: Android 앱 패키지명 입력 (예: `com.example.myapp`)
-3. Android는 앱 서명에 쓰는 모든 인증서의 서명 해시도 등록합니다. [실기기 테스트](#android-실기기-테스트-시-추가-설정)를 참고하세요.
+3. Android는 앱 서명에 쓰는 모든 인증서의 SHA-256 지문도 등록합니다. [실기기 테스트](#android-실기기-테스트-시-추가-설정)를 참고하세요.
 4. 등록 후 **Client ID**(`consumerKey`)를 메모합니다. 앱에는 Client Secret이 필요하지 않습니다.
 
 ---
@@ -143,6 +155,16 @@ func application(
   options: [UIApplication.OpenURLOptionsKey: Any] = [:]
 ) -> Bool {
   RCTLinkingManager.application(app, open: url, options: options)
+}
+```
+
+UIKit scene 생명주기를 사용하는 앱에서는 iOS가 URL을 scene delegate로 보내므로, 그곳에 다음 메서드를 추가하세요. iOS 27 SDK로 빌드하는 앱은 scene을 사용해야 합니다. 전체 예시는 `example/ios/NaverLoginExample/AppDelegate.swift`에 있습니다.
+
+```swift
+func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+  for context in URLContexts {
+    RCTLinkingManager.application(UIApplication.shared, open: context.url, options: [:])
+  }
 }
 ```
 
@@ -467,12 +489,12 @@ const expiresAt = new Date(parseInt(expiresAtUnixSecondString, 10) * 1000);
 
 [네이버 개발자 센터](https://developers.naver.com/apps/#/register)에서 애플리케이션을 등록합니다.
 
-| 항목                        | 입력값                                                                        |
-| --------------------------- | ----------------------------------------------------------------------------- |
-| 사용 API                    | 네이버 로그인                                                                 |
-| iOS 번들 ID                 | Xcode에서 확인한 번들 ID (예: `org.reactjs.native.example.NaverLoginExample`) |
-| Android 패키지명            | `naverlogin.example`                                                          |
-| Android 앱 서명 (`keyhash`) | 개발용: `adb shell` 또는 `keytool`로 추출한 debug.keystore 해시               |
+| 항목                     | 입력값                                              |
+| ------------------------ | --------------------------------------------------- |
+| 사용 API                 | 네이버 로그인                                       |
+| iOS 번들 ID              | `naverlogin.example`                                |
+| Android 패키지명         | `naverlogin.example`                                |
+| Android 서명 인증서 지문 | [SHA-256 지문](#android-실기기-테스트-시-추가-설정) |
 
 등록 완료 후 **Client ID**를 발급받습니다.
 
@@ -530,16 +552,15 @@ yarn example android # Android 에뮬레이터 또는 실기기
 
 ### Android 실기기 테스트 시 추가 설정
 
-네이버 개발자 센터에 등록할 **앱 서명 해시**를 아래 명령으로 추출합니다.
+네이버 개발자 센터에 등록할 **서명 인증서의 SHA-256 지문**을 아래 명령으로 확인합니다.
 
 ```sh
-# debug.keystore 해시 추출 (개발 시)
-keytool -exportcert -keystore ~/.android/debug.keystore \
-  -alias androiddebugkey -storepass android | \
-  openssl sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '='
+# 예제 앱의 디버그 키스토어 지문 확인
+keytool -list -v -keystore example/android/app/debug.keystore \
+  -alias androiddebugkey -storepass android | grep SHA256:
 ```
 
-출력된 값을 네이버 개발자 센터 애플리케이션의 Android 설정에 등록합니다. 이 값은 서명 인증서의 SHA-256 해시를 패딩 없는 base64url로 인코딩한 것입니다. SDK 6은 로그인할 때마다 이 값을 전송하므로 디버그, 업로드, Play 앱 서명 키처럼 인증서마다 하나씩 등록하세요. 0.1.x에서 SHA-1로 만든 해시와는 일치하지 않습니다.
+`SHA256:` 뒤의 값(`AA:BB:CC:...` 형식)을 네이버 개발자 센터 애플리케이션의 Android 설정에 등록합니다. 인증서마다 지문이 다르므로 디버그와 릴리스 지문을 모두 등록하세요. Play 앱 서명을 사용하면 업로드 키가 아니라 Play Console에 표시되는 앱 서명 키의 지문을 등록해야 합니다. 0.1.x에서 등록한 SHA-1 해시는 SDK 6에서 사용할 수 없습니다.
 
 ---
 
@@ -585,7 +606,7 @@ echo 'export NODE_BINARY="$(command -v node)"' > .xcode.env.local
 
 ### iOS: 로그인 후 앱으로 돌아오지 않음
 
-1. `Info.plist`에 `nidlogin.<번들 ID>` 스킴이 있고 `AppDelegate`가 URL을 `RCTLinkingManager`로 전달하는지 확인합니다.
+1. `Info.plist`에 `nidlogin.<번들 ID>` 스킴이 있고 `AppDelegate`나 scene delegate가 URL을 `RCTLinkingManager`로 전달하는지 확인합니다.
 2. 네이버 개발자 센터에 등록한 iOS Bundle ID와 실제 Bundle ID가 일치하는지 확인합니다.
 3. `LSApplicationQueriesSchemes`에 `naversearchapp`, `naversearchthirdlogin`이 등록되어 있는지 확인합니다.
 
