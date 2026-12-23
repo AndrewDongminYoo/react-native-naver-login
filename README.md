@@ -450,6 +450,8 @@ When `disableNaverAppAuthIOS` is `false` (default), the library attempts native 
 
 ### Parsing `expiresAtUnixSecondString`
 
+On Android the value is `"0"` when the SDK could not store the expiry. Treat that token as expired.
+
 ```typescript
 const expiresAt = new Date(parseInt(expiresAtUnixSecondString, 10) * 1000);
 ```

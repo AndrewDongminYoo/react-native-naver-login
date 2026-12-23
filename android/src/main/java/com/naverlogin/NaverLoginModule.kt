@@ -38,6 +38,9 @@ class NaverLoginModule(
     private const val POLL_INTERVAL_MS = 50L
     private const val READY_TIMEOUT_MS = 5_000L
     private const val TOKEN_TIMEOUT_MS = 1_000L
+
+    // The SDK's own default. It treats a token without a stored expiry as expired.
+    private const val UNKNOWN_EXPIRY = "0"
   }
 
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -46,6 +49,8 @@ class NaverLoginModule(
   private var pendingLogin: PendingLogin? = null
 
   @Volatile private var initError: String? = null
+
+  @Volatile private var isInvalidated = false
 
   private class PendingLogin(
     val promise: Promise,
@@ -60,6 +65,8 @@ class NaverLoginModule(
   }
 
   override fun invalidate() {
+    isInvalidated = true
+    mainHandler.removeCallbacksAndMessages(null)
     reactApplicationContext.removeLifecycleEventListener(this)
     super.invalidate()
   }
@@ -128,6 +135,7 @@ class NaverLoginModule(
     mainHandler.post(
       object : Runnable {
         override fun run() {
+          if (isInvalidated) return
           if (condition() || remainingMs <= 0) {
             onDone()
           } else {
@@ -220,17 +228,20 @@ class NaverLoginModule(
   }
 
   private fun loginCallback(login: PendingLogin): NidLoginCallback {
+    val previousToken = NidOAuth.getAccessToken()
     val previousExpiresAt = NidOAuth.getExpiresAt()
     return object : NidLoginCallback {
       override fun onSuccess(result: LoginResult) {
         login.isAnswered = true
         // The callback can run before the SDK's cached snapshot holds the new expiry,
         // and the snapshot does not change while the app is in the background.
+        // If Naver returns the same token again, the expiry can stay the same.
+        val hasToken = { NidOAuth.getAccessToken() == result.accessToken }
         val isStored = {
-          NidOAuth.getAccessToken() == result.accessToken && NidOAuth.getExpiresAt() != previousExpiresAt
+          hasToken() && (previousToken == result.accessToken || NidOAuth.getExpiresAt() != previousExpiresAt)
         }
         pollOnMain(TOKEN_TIMEOUT_MS, isStored, ::isHostResumed) {
-          finish(login, buildSuccess(result, if (isStored()) NidOAuth.getExpiresAt().toString() else ""))
+          finish(login, buildSuccess(result, if (hasToken()) NidOAuth.getExpiresAt().toString() else UNKNOWN_EXPIRY))
         }
       }
 

@@ -449,6 +449,8 @@ SDK 6은 refresh token을 발급하지 않습니다. access token이 만료되�
 
 ### expiresAtUnixSecondString 파싱
 
+Android에서는 SDK가 만료 시각을 저장하지 못하면 `"0"`을 반환합니다. 이 경우 토큰이 만료된 것으로 처리하세요.
+
 ```typescript
 const expiresAt = new Date(parseInt(expiresAtUnixSecondString, 10) * 1000);
 ```
