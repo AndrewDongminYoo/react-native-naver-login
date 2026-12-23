@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -27,6 +27,9 @@ export default function App() {
     null
   );
 
+  // Drops the result of a login that the user cancelled or replaced.
+  const loginAttempt = useRef(0);
+
   useEffect(() => {
     NaverLogin.initialize({
       consumerKey: CLIENT_ID,
@@ -35,10 +38,13 @@ export default function App() {
   }, []);
 
   const handleLogin = async () => {
+    const attempt = ++loginAttempt.current;
     setState({ kind: 'loading' });
     const result = await NaverLogin.login({
       scopes: ['openid', 'profile'],
     });
+
+    if (attempt !== loginAttempt.current) return;
 
     if (!result.isSuccess || !result.successResponse) {
       const msg = result.failureResponse?.isCancel
@@ -58,6 +64,11 @@ export default function App() {
     } catch (e) {
       Alert.alert('프로필 조회 실패', String(e));
     }
+  };
+
+  const handleCancelLogin = () => {
+    loginAttempt.current += 1;
+    setState({ kind: 'idle' });
   };
 
   const handleLogout = async () => {
@@ -91,7 +102,22 @@ export default function App() {
       )}
 
       {state.kind === 'loading' && (
-        <ActivityIndicator size="large" color="#03C75A" />
+        <>
+          <ActivityIndicator
+            size="large"
+            color="#03C75A"
+            style={styles.spinner}
+          />
+          <TouchableOpacity style={styles.button} onPress={handleLogin}>
+            <Text style={styles.buttonText}>다시 시도</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.button, styles.logoutButton]}
+            onPress={handleCancelLogin}
+          >
+            <Text style={styles.buttonText}>로그인 취소</Text>
+          </TouchableOpacity>
+        </>
       )}
 
       {state.kind === 'error' && (
@@ -158,6 +184,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
     backgroundColor: '#f5f5f5',
+  },
+  spinner: {
+    marginBottom: 32,
   },
   title: {
     fontSize: 24,
