@@ -3,7 +3,7 @@ PODS:
   - hermes-engine (250829098.0.10):
     - hermes-engine/Pre-built (= 250829098.0.10)
   - hermes-engine/Pre-built (250829098.0.10)
-  - NaverLogin (0.1.5):
+  - NaverLogin (0.2.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2002,7 +2002,7 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   FBLazyVector: 26fd21c75314e101f280d401e97f27d54f3f7064
   hermes-engine: b3f702e9819cae4d2ef6c33f262c2fe3e9b54f75
-  NaverLogin: 7c074b231fd9c1f11c98767c64bc5a9e67c4ffab
+  NaverLogin: 1e2688febd035ea1349fe7ce8f6497a8fde1d718
   RCTDeprecation: c7a2768f905d76ca6d2cfefb26e4349eacbdfca3
   RCTRequired: 5e502c3553cfbed090a991c444448da452fb752e
   RCTSwiftUI: 5ce3ccbdc58b78cc4ebbaace01709ec22d58e131
