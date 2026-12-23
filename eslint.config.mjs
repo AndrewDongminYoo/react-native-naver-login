@@ -69,6 +69,7 @@ export default defineConfig([
     // support on the @babel/core 7 line.
     files: ['**/*.js', '**/*.jsx'],
     languageOptions: {
+      ecmaVersion: 'latest',
       parser: espree,
     },
   },

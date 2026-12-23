@@ -12,6 +12,7 @@ This release moves to Naver SDK 6.0.0 on both platforms and changes the public A
 ### Added
 
 - `login()` accepts `scopes` and `nonce`. With the `openid` scope, `successResponse.idToken` holds the ID token for server-side verification.
+- Expo config plugin that registers the iOS callback scheme and the Naver app query schemes.
 
 ### Changed
 

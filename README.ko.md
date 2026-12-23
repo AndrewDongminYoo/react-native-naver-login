@@ -80,6 +80,24 @@ podspec이 Swift Package Manager로 [`naveridlogin-sdk-ios-swift`](https://githu
 
 Maven Central에서 `com.navercorp.nid:oauth:6.0.0`이 자동으로 추가됩니다. 추가 작업은 필요하지 않습니다.
 
+### Expo
+
+Config plugin을 추가한 뒤 네이티브 프로젝트를 다시 생성합니다. Expo Go에서는 동작하지 않으므로 development build를 사용하세요.
+
+```json
+{
+  "expo": {
+    "plugins": ["react-native-naver-login-turbo"]
+  }
+}
+```
+
+```sh
+npx expo prebuild
+```
+
+플러그인이 아래 [iOS 설정](#ios-설정)의 `Info.plist` 항목을 등록하고, Expo의 `AppDelegate`가 URL을 전달합니다. 직접 설정할 항목은 없습니다.
+
 ---
 
 ## iOS 설정

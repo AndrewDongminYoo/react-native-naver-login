@@ -81,6 +81,24 @@ The podspec pulls in [`naveridlogin-sdk-ios-swift`](https://github.com/naver/nav
 
 `com.navercorp.nid:oauth:6.0.0` is added automatically from Maven Central. No additional steps required.
 
+### Expo
+
+Add the config plugin, then regenerate the native projects. Expo Go cannot load this library, so use a development build.
+
+```json
+{
+  "expo": {
+    "plugins": ["react-native-naver-login-turbo"]
+  }
+}
+```
+
+```sh
+npx expo prebuild
+```
+
+The plugin registers the `Info.plist` entries from [iOS Setup](#ios-setup), and the Expo `AppDelegate` forwards the URL. There is nothing else to configure.
+
 ---
 
 ## iOS Setup
