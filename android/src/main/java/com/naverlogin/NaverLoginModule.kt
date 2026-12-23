@@ -236,12 +236,12 @@ class NaverLoginModule(
         // The callback can run before the SDK's cached snapshot holds the new expiry,
         // and the snapshot does not change while the app is in the background.
         // If Naver returns the same token again, the expiry can stay the same.
-        val hasToken = { NidOAuth.getAccessToken() == result.accessToken }
         val isStored = {
-          hasToken() && (previousToken == result.accessToken || NidOAuth.getExpiresAt() != previousExpiresAt)
+          NidOAuth.getAccessToken() == result.accessToken &&
+            (previousToken == result.accessToken || NidOAuth.getExpiresAt() != previousExpiresAt)
         }
         pollOnMain(TOKEN_TIMEOUT_MS, isStored, ::isHostResumed) {
-          finish(login, buildSuccess(result, if (hasToken()) NidOAuth.getExpiresAt().toString() else UNKNOWN_EXPIRY))
+          finish(login, buildSuccess(result, if (isStored()) NidOAuth.getExpiresAt().toString() else UNKNOWN_EXPIRY))
         }
       }
 
